@@ -27,14 +27,14 @@ import {
   tailFile,
   headFile,
   setAllowedDirectories,
-  setIgnoredDirectories,
+  setIgnoreRules,
 } from './lib.js';
 
 // Command line argument parsing
 const rawArgs = process.argv.slice(2);
 
 // Supported options:
-//   --ignore <path> (repeatable): deny access to the path and exclude it from listings
+//   --ignore <path-or-glob> (repeatable): deny access to matching paths and exclude them from listings
 const allowedDirArgs: string[] = [];
 const ignoreDirArgs: string[] = [];
 
@@ -113,9 +113,27 @@ await Promise.all(allowedDirectories.map(async (dir) => {
 // Initialize the global allowedDirectories in lib.ts
 setAllowedDirectories(allowedDirectories);
 
+const hasGlobMagic = (p: string): boolean => /[*?\[\]{}()!+@]/.test(p);
+
+// Split ignore inputs into absolute-path ignores vs glob-pattern ignores.
+// - Absolute paths without glob magic become "ignored directories" (fast prefix checks)
+// - Everything else becomes a glob pattern (e.g. "**/.svn", ".svn", "**/node_modules")
+const ignoredDirectoryArgs: string[] = [];
+const ignoredGlobArgs: string[] = [];
+
+for (const raw of ignoreDirArgs) {
+  const expanded = expandHome(raw);
+  const isAbsolute = path.isAbsolute(expanded);
+  if (isAbsolute && !hasGlobMagic(raw)) {
+    ignoredDirectoryArgs.push(raw);
+  } else {
+    ignoredGlobArgs.push(raw);
+  }
+}
+
 // Normalize/resolve ignored directories, and only keep those that fall within allowedDirectories
 let ignoredDirectories = await Promise.all(
-  ignoreDirArgs.map(async (dir) => {
+  ignoredDirectoryArgs.map(async (dir) => {
     const expanded = expandHome(dir);
     const absolute = path.resolve(expanded);
     try {
@@ -138,7 +156,11 @@ if (ignoredBeforeFilter !== ignoredDirectories.length) {
   );
 }
 
-setIgnoredDirectories(ignoredDirectories);
+const ignoredGlobs = ignoredGlobArgs
+  .map((p) => p.trim().replace(/^"|"$/g, '').replace(/^'|'$/g, '').replace(/\\/g, '/'))
+  .filter(Boolean);
+
+setIgnoreRules({ directories: ignoredDirectories, globs: ignoredGlobs });
 
 // Schema definitions
 const ReadTextFileArgsSchema = z.object({

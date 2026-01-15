@@ -10,8 +10,9 @@ import { isPathWithinAllowedDirectories } from './path-validation.js';
 // Global allowed directories - set by the main module
 let allowedDirectories: string[] = [];
 
-// Global ignored directories - set by the main module
+// Global ignore rules - set by the main module
 let ignoredDirectories: string[] = [];
+let ignoredGlobs: string[] = [];
 
 // Function to set allowed directories from the main module
 export function setAllowedDirectories(directories: string[]): void {
@@ -23,14 +24,23 @@ export function getAllowedDirectories(): string[] {
   return [...allowedDirectories];
 }
 
-// Function to set ignored directories from the main module
-export function setIgnoredDirectories(directories: string[]): void {
-  ignoredDirectories = [...directories];
+// Function to set ignore rules from the main module
+export function setIgnoreRules(rules: { directories?: string[]; globs?: string[] }): void {
+  if (rules.directories) {
+    ignoredDirectories = [...rules.directories];
+  }
+  if (rules.globs) {
+    ignoredGlobs = [...rules.globs];
+  }
 }
 
-// Function to get current ignored directories
-export function getIgnoredDirectories(): string[] {
-  return [...ignoredDirectories];
+// Back-compat helper: set ignored directories only
+export function setIgnoredDirectories(directories: string[]): void {
+  setIgnoreRules({ directories });
+}
+
+export function getIgnoreRules(): { directories: string[]; globs: string[] } {
+  return { directories: [...ignoredDirectories], globs: [...ignoredGlobs] };
 }
 
 // Type definitions
@@ -86,6 +96,80 @@ export function createUnifiedDiff(originalContent: string, newContent: string, f
 }
 
 // Security & Validation Functions
+function normalizePathForGlob(p: string): string {
+  return p.replace(/\\/g, '/');
+}
+
+function isDirStyleGlob(pattern: string): boolean {
+  const normalized = normalizePathForGlob(pattern).replace(/\/+$/g, '');
+  const parts = normalized.split('/').filter(Boolean);
+  const last = parts.length > 0 ? parts[parts.length - 1] : '';
+  // If the basename contains no glob "magic", treat it as a directory-style pattern
+  return !/[\\*?\[\]{}()!+@]/.test(last);
+}
+
+function matchesIgnoredGlobsForRelativePath(relativePosixPath: string): boolean {
+  if (ignoredGlobs.length === 0) return false;
+  if (!relativePosixPath) return false;
+
+  const rel = normalizePathForGlob(relativePosixPath).replace(/^\.\//, '');
+  const opts = { dot: true, nocase: process.platform === 'win32' };
+
+  for (const rawPattern of ignoredGlobs) {
+    const pattern = normalizePathForGlob(rawPattern);
+
+    // Direct match against the relative path
+    if (minimatch(rel, pattern, opts)) {
+      return true;
+    }
+
+    // If this looks like a directory pattern (e.g. "**/.svn"), also match against ancestor directories
+    if (isDirStyleGlob(pattern)) {
+      let current = rel;
+      while (current.includes('/')) {
+        current = current.slice(0, current.lastIndexOf('/'));
+        if (minimatch(current, pattern, opts)) {
+          return true;
+        }
+      }
+    }
+  }
+
+  return false;
+}
+
+function isIgnoredPath(absolutePath: string): boolean {
+  // Absolute ignored directories (deny everything under them)
+  if (ignoredDirectories.length > 0 && isPathWithinAllowedDirectories(absolutePath, ignoredDirectories)) {
+    return true;
+  }
+
+  if (ignoredGlobs.length === 0) return false;
+
+  // Match against absolute and allowed-root-relative paths
+  const absolutePosix = normalizePathForGlob(absolutePath);
+  const opts = { dot: true, nocase: process.platform === 'win32' };
+
+  for (const rawPattern of ignoredGlobs) {
+    const pattern = normalizePathForGlob(rawPattern);
+    if (minimatch(absolutePosix, pattern, opts)) {
+      return true;
+    }
+  }
+
+  // Try relative-to-allowed-roots matching (e.g. "**/.svn")
+  for (const root of allowedDirectories) {
+    if (!isPathWithinAllowedDirectories(absolutePath, [root])) continue;
+    const rel = path.relative(root, absolutePath);
+    const relPosix = normalizePathForGlob(rel);
+    if (matchesIgnoredGlobsForRelativePath(relPosix)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 export async function validatePath(requestedPath: string): Promise<string> {
   const expandedPath = expandHome(requestedPath);
   const absolute = path.isAbsolute(expandedPath)
@@ -100,8 +184,8 @@ export async function validatePath(requestedPath: string): Promise<string> {
     throw new Error(`Access denied - path outside allowed directories: ${absolute} not in ${allowedDirectories.join(', ')}`);
   }
 
-  // Security: Enforce ignored directories (deny access)
-  if (ignoredDirectories.length > 0 && isPathWithinAllowedDirectories(normalizedRequested, ignoredDirectories)) {
+  // Security: Enforce ignore rules (deny access)
+  if (isIgnoredPath(normalizedRequested)) {
     throw new Error(`Access denied - path is ignored: ${absolute}`);
   }
 
@@ -114,8 +198,8 @@ export async function validatePath(requestedPath: string): Promise<string> {
       throw new Error(`Access denied - symlink target outside allowed directories: ${realPath} not in ${allowedDirectories.join(', ')}`);
     }
 
-    // Security: Enforce ignored directories after resolving symlinks
-    if (ignoredDirectories.length > 0 && isPathWithinAllowedDirectories(normalizedReal, ignoredDirectories)) {
+    // Security: Enforce ignore rules after resolving symlinks
+    if (isIgnoredPath(normalizedReal)) {
       throw new Error(`Access denied - path is ignored: ${realPath}`);
     }
 
@@ -132,8 +216,8 @@ export async function validatePath(requestedPath: string): Promise<string> {
           throw new Error(`Access denied - parent directory outside allowed directories: ${realParentPath} not in ${allowedDirectories.join(', ')}`);
         }
 
-        // Security: Enforce ignored directories when validating parent dir for new files
-        if (ignoredDirectories.length > 0 && isPathWithinAllowedDirectories(normalizedParent, ignoredDirectories)) {
+        // Security: Enforce ignore rules when validating parent dir for new files
+        if (isIgnoredPath(normalizedParent)) {
           throw new Error(`Access denied - parent directory is ignored: ${realParentPath}`);
         }
 
