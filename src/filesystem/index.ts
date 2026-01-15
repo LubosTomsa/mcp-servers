@@ -14,6 +14,7 @@ import { z } from "zod";
 import { minimatch } from "minimatch";
 import { normalizePath, expandHome } from './path-utils.js';
 import { getValidRootDirectories } from './roots-utils.js';
+import { isPathWithinAllowedDirectories } from './path-validation.js';
 import {
   // Function imports
   formatSize,
@@ -26,12 +27,51 @@ import {
   tailFile,
   headFile,
   setAllowedDirectories,
+  setIgnoredDirectories,
 } from './lib.js';
 
 // Command line argument parsing
-const args = process.argv.slice(2);
-if (args.length === 0) {
-  console.error("Usage: mcp-server-filesystem [allowed-directory] [additional-directories...]");
+const rawArgs = process.argv.slice(2);
+
+// Supported options:
+//   --ignore <path> (repeatable): deny access to the path and exclude it from listings
+const allowedDirArgs: string[] = [];
+const ignoreDirArgs: string[] = [];
+
+for (let i = 0; i < rawArgs.length; i++) {
+  const arg = rawArgs[i];
+
+  if (arg === "--ignore") {
+    const value = rawArgs[i + 1];
+    if (!value) {
+      console.error("Error: --ignore requires a value");
+      process.exit(1);
+    }
+    ignoreDirArgs.push(value);
+    i++;
+    continue;
+  }
+
+  if (arg.startsWith("--ignore=")) {
+    const value = arg.slice("--ignore=".length);
+    if (!value) {
+      console.error("Error: --ignore requires a value");
+      process.exit(1);
+    }
+    ignoreDirArgs.push(value);
+    continue;
+  }
+
+  if (arg.startsWith("-")) {
+    console.error(`Unknown option: ${arg}`);
+    process.exit(1);
+  }
+
+  allowedDirArgs.push(arg);
+}
+
+if (allowedDirArgs.length === 0) {
+  console.error("Usage: mcp-server-filesystem [allowed-directory] [additional-directories...] [--ignore <path>]...");
   console.error("Note: Allowed directories can be provided via:");
   console.error("  1. Command-line arguments (shown above)");
   console.error("  2. MCP roots protocol (if client supports it)");
@@ -40,7 +80,7 @@ if (args.length === 0) {
 
 // Store allowed directories in normalized and resolved form
 let allowedDirectories = await Promise.all(
-  args.map(async (dir) => {
+  allowedDirArgs.map(async (dir) => {
     const expanded = expandHome(dir);
     const absolute = path.resolve(expanded);
     try {
@@ -72,6 +112,33 @@ await Promise.all(allowedDirectories.map(async (dir) => {
 
 // Initialize the global allowedDirectories in lib.ts
 setAllowedDirectories(allowedDirectories);
+
+// Normalize/resolve ignored directories, and only keep those that fall within allowedDirectories
+let ignoredDirectories = await Promise.all(
+  ignoreDirArgs.map(async (dir) => {
+    const expanded = expandHome(dir);
+    const absolute = path.resolve(expanded);
+    try {
+      const resolved = await fs.realpath(absolute);
+      return normalizePath(resolved);
+    } catch {
+      return normalizePath(absolute);
+    }
+  })
+);
+
+const ignoredBeforeFilter = ignoredDirectories.length;
+ignoredDirectories = ignoredDirectories.filter((ignoredDir) =>
+  isPathWithinAllowedDirectories(ignoredDir, allowedDirectories)
+);
+
+if (ignoredBeforeFilter !== ignoredDirectories.length) {
+  console.error(
+    `Warning: Ignored directories outside allowed roots were discarded (${ignoredBeforeFilter - ignoredDirectories.length} item(s))`
+  );
+}
+
+setIgnoredDirectories(ignoredDirectories);
 
 // Schema definitions
 const ReadTextFileArgsSchema = z.object({
@@ -416,7 +483,20 @@ server.registerTool(
   async (args: z.infer<typeof ListDirectoryArgsSchema>) => {
     const validPath = await validatePath(args.path);
     const entries = await fs.readdir(validPath, { withFileTypes: true });
-    const formatted = entries
+
+    // Filter out entries that are inaccessible/ignored by validating each entry path
+    const filtered: typeof entries = [];
+    for (const entry of entries) {
+      const entryPath = path.join(validPath, entry.name);
+      try {
+        await validatePath(entryPath);
+        filtered.push(entry);
+      } catch {
+        continue;
+      }
+    }
+
+    const formatted = filtered
       .map((entry) => `${entry.isDirectory() ? "[DIR]" : "[FILE]"} ${entry.name}`)
       .join("\n");
     return {
@@ -446,12 +526,13 @@ server.registerTool(
     const validPath = await validatePath(args.path);
     const entries = await fs.readdir(validPath, { withFileTypes: true });
 
-    // Get detailed information for each entry
-    const detailedEntries = await Promise.all(
+    // Get detailed information for each entry (skip inaccessible/ignored)
+    const detailedEntries = (await Promise.all(
       entries.map(async (entry) => {
         const entryPath = path.join(validPath, entry.name);
         try {
-          const stats = await fs.stat(entryPath);
+          const validatedEntryPath = await validatePath(entryPath);
+          const stats = await fs.stat(validatedEntryPath);
           return {
             name: entry.name,
             isDirectory: entry.isDirectory(),
@@ -459,15 +540,10 @@ server.registerTool(
             mtime: stats.mtime
           };
         } catch (error) {
-          return {
-            name: entry.name,
-            isDirectory: entry.isDirectory(),
-            size: 0,
-            mtime: new Date(0)
-          };
+          return null;
         }
       })
-    );
+    )).filter((e): e is { name: string; isDirectory: boolean; size: number; mtime: Date } => e !== null);
 
     // Sort entries based on sortBy parameter
     const sortedEntries = [...detailedEntries].sort((a, b) => {
@@ -535,7 +611,16 @@ server.registerTool(
       const result: TreeEntry[] = [];
 
       for (const entry of entries) {
-        const relativePath = path.relative(rootPath, path.join(currentPath, entry.name));
+        const requestedEntryPath = path.join(currentPath, entry.name);
+
+        // Skip inaccessible/ignored entries
+        try {
+          await validatePath(requestedEntryPath);
+        } catch {
+          continue;
+        }
+
+        const relativePath = path.relative(rootPath, requestedEntryPath);
         const shouldExclude = excludePatterns.some(pattern => {
           if (pattern.includes('*')) {
             return minimatch(relativePath, pattern, { dot: true });
@@ -555,7 +640,7 @@ server.registerTool(
         };
 
         if (entry.isDirectory()) {
-          const subPath = path.join(currentPath, entry.name);
+          const subPath = requestedEntryPath;
           entryData.children = await buildTree(subPath, excludePatterns);
         }
 

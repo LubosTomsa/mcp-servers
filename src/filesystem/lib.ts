@@ -10,6 +10,9 @@ import { isPathWithinAllowedDirectories } from './path-validation.js';
 // Global allowed directories - set by the main module
 let allowedDirectories: string[] = [];
 
+// Global ignored directories - set by the main module
+let ignoredDirectories: string[] = [];
+
 // Function to set allowed directories from the main module
 export function setAllowedDirectories(directories: string[]): void {
   allowedDirectories = [...directories];
@@ -18,6 +21,16 @@ export function setAllowedDirectories(directories: string[]): void {
 // Function to get current allowed directories
 export function getAllowedDirectories(): string[] {
   return [...allowedDirectories];
+}
+
+// Function to set ignored directories from the main module
+export function setIgnoredDirectories(directories: string[]): void {
+  ignoredDirectories = [...directories];
+}
+
+// Function to get current ignored directories
+export function getIgnoredDirectories(): string[] {
+  return [...ignoredDirectories];
 }
 
 // Type definitions
@@ -87,6 +100,11 @@ export async function validatePath(requestedPath: string): Promise<string> {
     throw new Error(`Access denied - path outside allowed directories: ${absolute} not in ${allowedDirectories.join(', ')}`);
   }
 
+  // Security: Enforce ignored directories (deny access)
+  if (ignoredDirectories.length > 0 && isPathWithinAllowedDirectories(normalizedRequested, ignoredDirectories)) {
+    throw new Error(`Access denied - path is ignored: ${absolute}`);
+  }
+
   // Security: Handle symlinks by checking their real path to prevent symlink attacks
   // This prevents attackers from creating symlinks that point outside allowed directories
   try {
@@ -95,6 +113,12 @@ export async function validatePath(requestedPath: string): Promise<string> {
     if (!isPathWithinAllowedDirectories(normalizedReal, allowedDirectories)) {
       throw new Error(`Access denied - symlink target outside allowed directories: ${realPath} not in ${allowedDirectories.join(', ')}`);
     }
+
+    // Security: Enforce ignored directories after resolving symlinks
+    if (ignoredDirectories.length > 0 && isPathWithinAllowedDirectories(normalizedReal, ignoredDirectories)) {
+      throw new Error(`Access denied - path is ignored: ${realPath}`);
+    }
+
     return realPath;
   } catch (error) {
     // Security: For new files that don't exist yet, verify parent directory
@@ -107,6 +131,12 @@ export async function validatePath(requestedPath: string): Promise<string> {
         if (!isPathWithinAllowedDirectories(normalizedParent, allowedDirectories)) {
           throw new Error(`Access denied - parent directory outside allowed directories: ${realParentPath} not in ${allowedDirectories.join(', ')}`);
         }
+
+        // Security: Enforce ignored directories when validating parent dir for new files
+        if (ignoredDirectories.length > 0 && isPathWithinAllowedDirectories(normalizedParent, ignoredDirectories)) {
+          throw new Error(`Access denied - parent directory is ignored: ${realParentPath}`);
+        }
+
         return absolute;
       } catch {
         throw new Error(`Parent directory does not exist: ${parentDir}`);
