@@ -1,3 +1,9 @@
+.tmp*
+tmp/
+tmp-*
+tmp.*
+_tmp*
+
 # Logs
 logs
 *.log
