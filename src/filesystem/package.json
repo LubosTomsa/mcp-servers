@@ -22,7 +22,7 @@
     "build": "tsc && shx chmod +x dist/*.js",
     "prepare": "npm run build",
     "watch": "tsc --watch",
-    "test": "vitest run --coverage"
+    "test": "npm run build && vitest run --coverage"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.25.2",

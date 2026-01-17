@@ -60,7 +60,70 @@ The server's directory access control follows this flow:
 
 **Note**: The server will only allow operations within directories specified either via `args` or via Roots.
 
+## Ignore rules (`--ignore`)
 
+`--ignore` is an **additional denylist** applied on top of the allowed roots.
+
+- It blocks access in all tools that call `validatePath()`.
+- Listing tools (`list_directory`, `list_directory_with_sizes`, `directory_tree`) also exclude ignored entries by validating each entry before returning it.
+- `--ignore` can be provided multiple times.
+
+### Matching semantics
+
+The CLI splits ignore inputs into:
+
+1. **Ignored directories**: absolute paths **without** glob magic.
+   - Everything under the directory is denied.
+   - Directories outside the allowed roots are discarded.
+
+2. **Ignored globs**: everything else.
+
+Glob matching details:
+
+- If the glob pattern is **absolute** (for example `C:/Users/**/.svn`), it is matched against the normalized absolute path.
+- Otherwise, it is matched against a normalized **root-relative** path (forward slashes).
+  - Patterns containing `/` are treated as root-relative path patterns.
+  - Patterns without `/` are treated as basenames, equivalent to `**/<pattern>` and `**/<pattern>/**` (so `.svn` matches nested `.svn` directories).
+
+Matching uses `dot: true` (dotfiles are matched). On Windows, matching is case-insensitive.
+
+### Examples
+
+Absolute path ignore:
+
+```bash
+mcp-server-filesystem /projects --ignore /projects/secrets
+```
+
+Glob ignore (with separators):
+
+```bash
+mcp-server-filesystem /projects --ignore "**/.git/**" --ignore "**/*.pem"
+```
+
+Bare-name ignore (basename semantics):
+
+```bash
+mcp-server-filesystem /projects --ignore .svn --ignore node_modules
+```
+
+### Windows quoting
+
+PowerShell expands wildcard patterns for native commands unless they are quoted. Prefer single quotes for literal patterns:
+
+```powershell
+mcp-server-filesystem C:\projects --ignore '.svn' --ignore '**/.git/**'
+```
+
+In `cmd.exe`, use double quotes:
+
+```cmd
+mcp-server-filesystem C:\projects --ignore ".svn" --ignore "**/.git/**"
+```
+
+### Performance note
+
+Ignore glob patterns are evaluated frequently (for example, during directory traversal). Keep ignore lists reasonably small; additional optimizations (such as pre-compiling patterns) may be added later.
 
 ## API
 

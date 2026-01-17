@@ -1,4 +1,4 @@
-Status: NEW
+Status: DONE
 
 # T6: pre-compile ignore patterns and optimize validatePath hot path
 
@@ -17,10 +17,10 @@ In scope files:
 
 ## Checklist
 
-- [ ] Change ignore rule storage to keep precompiled Minimatch objects (or an equivalent compiled form).
-- [ ] Centralize normalization (quote stripping, slash normalization, dot/nocase options).
-- [ ] Ensure validatePath short-circuits quickly on first match.
-- [ ] Add a micro-benchmark note or at least a complexity comment describing expected behavior.
+- [x] Change ignore rule storage to keep precompiled Minimatch objects (or an equivalent compiled form).
+- [x] Centralize normalization (quote stripping, slash normalization, dot/nocase options).
+- [x] Ensure validatePath short-circuits quickly on first match.
+- [x] Add a micro-benchmark note or at least a complexity comment describing expected behavior.
 
 ## Notes / decisions
 
@@ -29,3 +29,4 @@ In scope files:
 ## Action log
 
 - 2026-01-16: Task created.
+- 2026-01-16: Precompiled ignore glob patterns into Minimatch objects in lib.ts and retained setIgnoreRules API.

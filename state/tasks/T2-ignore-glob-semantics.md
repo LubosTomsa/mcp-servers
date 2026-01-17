@@ -1,4 +1,4 @@
-Status: NEW
+Status: DONE
 
 # T2: define and implement ignore glob semantics (basename patterns)
 
@@ -19,12 +19,12 @@ In scope files:
 
 ## Checklist
 
-- [ ] Specify semantics in code comments:
-  - [ ] Patterns with a path separator match root-relative paths.
-  - [ ] Patterns without a separator are treated as basenames (equivalent to **/<name> and **/<name>/**).
-- [ ] Update ignore matching implementation to support basename patterns correctly.
-- [ ] Ensure matching happens against normalized root-relative paths (forward slashes) with dotfiles enabled.
-- [ ] Confirm behavior for both files and directories (directory-style matches should block descendants).
+- [x] Specify semantics in code comments:
+  - [x] Patterns with a path separator match root-relative paths.
+  - [x] Patterns without a separator are treated as basenames (equivalent to **/<name> and **/<name>/**).
+- [x] Update ignore matching implementation to support basename patterns correctly.
+- [x] Ensure matching happens against normalized root-relative paths (forward slashes) with dotfiles enabled.
+- [x] Confirm behavior for both files and directories (directory-style matches should block descendants).
 
 ## Notes / decisions
 
@@ -34,3 +34,4 @@ In scope files:
 ## Action log
 
 - 2026-01-16: Task created.
+- 2026-01-16: Implemented basename-style ignore glob semantics in src/filesystem/lib.ts and verified with workspace tests.

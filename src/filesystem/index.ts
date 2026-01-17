@@ -12,6 +12,7 @@ import { createReadStream } from "fs";
 import path from "path";
 import { z } from "zod";
 import { minimatch } from "minimatch";
+import { hasGlobMagic } from './glob-magic.js';
 import { normalizePath, expandHome } from './path-utils.js';
 import { getValidRootDirectories } from './roots-utils.js';
 import { isPathWithinAllowedDirectories } from './path-validation.js';
@@ -113,7 +114,11 @@ await Promise.all(allowedDirectories.map(async (dir) => {
 // Initialize the global allowedDirectories in lib.ts
 setAllowedDirectories(allowedDirectories);
 
-const hasGlobMagic = (p: string): boolean => /[*?\[\]{}()!+@]/.test(p);
+function stripOuterQuotes(s: string): string {
+  return s.trim().replace(/^"|"$/g, '').replace(/^'|'$/g, '');
+}
+
+const globMagicOptions = { dot: true, nocase: process.platform === 'win32' };
 
 // Split ignore inputs into absolute-path ignores vs glob-pattern ignores.
 // - Absolute paths without glob magic become "ignored directories" (fast prefix checks)
@@ -122,12 +127,13 @@ const ignoredDirectoryArgs: string[] = [];
 const ignoredGlobArgs: string[] = [];
 
 for (const raw of ignoreDirArgs) {
-  const expanded = expandHome(raw);
+  const token = stripOuterQuotes(raw);
+  const expanded = expandHome(token);
   const isAbsolute = path.isAbsolute(expanded);
-  if (isAbsolute && !hasGlobMagic(raw)) {
-    ignoredDirectoryArgs.push(raw);
+  if (isAbsolute && !hasGlobMagic(token, globMagicOptions)) {
+    ignoredDirectoryArgs.push(token);
   } else {
-    ignoredGlobArgs.push(raw);
+    ignoredGlobArgs.push(token);
   }
 }
 

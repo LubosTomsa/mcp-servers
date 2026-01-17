@@ -3,7 +3,7 @@ import path from "path";
 import os from 'os';
 import { randomBytes } from 'crypto';
 import { diffLines, createTwoFilesPatch } from 'diff';
-import { minimatch } from 'minimatch';
+import { minimatch, Minimatch, type MinimatchOptions } from 'minimatch';
 import { normalizePath, expandHome } from './path-utils.js';
 import { isPathWithinAllowedDirectories } from './path-validation.js';
 
@@ -13,6 +13,15 @@ let allowedDirectories: string[] = [];
 // Global ignore rules - set by the main module
 let ignoredDirectories: string[] = [];
 let ignoredGlobs: string[] = [];
+
+// Pre-compiled ignore globs for validatePath hot path
+let ignoredAbsoluteGlobMatchers: Minimatch[] = [];
+let ignoredRelativeGlobMatchers: Array<{ mm: Minimatch; dirStyle: boolean }> = [];
+
+const ignoreGlobMatchOptions: MinimatchOptions = {
+  dot: true,
+  nocase: process.platform === 'win32',
+};
 
 // Function to set allowed directories from the main module
 export function setAllowedDirectories(directories: string[]): void {
@@ -30,7 +39,10 @@ export function setIgnoreRules(rules: { directories?: string[]; globs?: string[]
     ignoredDirectories = [...rules.directories];
   }
   if (rules.globs) {
-    ignoredGlobs = [...rules.globs];
+    ignoredGlobs = rules.globs
+      .map(normalizeIgnoreGlobInput)
+      .filter((p): p is string => Boolean(p));
+    compileIgnoreGlobs();
   }
 }
 
@@ -100,6 +112,19 @@ function normalizePathForGlob(p: string): string {
   return p.replace(/\\/g, '/');
 }
 
+function normalizeIgnoreGlobInput(raw: string): string {
+  return normalizePathForGlob(raw.trim().replace(/^"|"$/g, '').replace(/^'|'$/g, ''));
+}
+
+function isAbsoluteIgnoreGlob(posixPattern: string): boolean {
+  // Accept both Windows drive-absolute (C:/...) and POSIX absolute (/...), plus UNC-style (//server/share)
+  return (
+    posixPattern.startsWith('/') ||
+    posixPattern.startsWith('//') ||
+    /^[a-zA-Z]:\//.test(posixPattern)
+  );
+}
+
 function isDirStyleGlob(pattern: string): boolean {
   const normalized = normalizePathForGlob(pattern).replace(/\/+$/g, '');
   const parts = normalized.split('/').filter(Boolean);
@@ -108,27 +133,72 @@ function isDirStyleGlob(pattern: string): boolean {
   return !/[\\*?\[\]{}()!+@]/.test(last);
 }
 
+/**
+ * Ignore glob semantics (applies to values passed via --ignore that were classified as "globs"):
+ *
+ * - Absolute glob patterns (e.g. "/var/**\\/secrets", "C:/Users/**\\/.svn") are matched against
+ *   the normalized absolute path.
+ * - Non-absolute patterns are matched against normalized, root-relative paths (forward slashes).
+ *   - Patterns containing a path separator ('/') are treated as root-relative path patterns.
+ *   - Patterns without a path separator are treated as basenames (equivalent to:
+ *     "**\\/<pattern>" and "**\\/<pattern>\\/**"). This fixes cases like ".svn" and "node_modules".
+ */
+function expandRelativeIgnorePatterns(posixPattern: string): string[] {
+  const p = normalizePathForGlob(posixPattern).replace(/^\.\//, '').replace(/\/+$/g, '');
+  if (!p) return [];
+
+  // If the pattern contains a separator, treat it as a root-relative path pattern.
+  if (p.includes('/')) {
+    return [p];
+  }
+
+  // Basename semantics: match any segment, and also match descendants of matching directories.
+  return [`**/${p}`, `**/${p}/**`];
+}
+
+function compileIgnoreGlobs(): void {
+  // Performance note:
+  // validatePath() can be called per-entry during listings/traversals.
+  // Pre-compiling here avoids re-parsing patterns on every call.
+  ignoredAbsoluteGlobMatchers = [];
+  ignoredRelativeGlobMatchers = [];
+
+  for (const rawPattern of ignoredGlobs) {
+    const pattern = normalizeIgnoreGlobInput(rawPattern);
+    if (!pattern) continue;
+
+    if (isAbsoluteIgnoreGlob(pattern)) {
+      ignoredAbsoluteGlobMatchers.push(new Minimatch(pattern, ignoreGlobMatchOptions));
+      continue;
+    }
+
+    for (const expanded of expandRelativeIgnorePatterns(pattern)) {
+      ignoredRelativeGlobMatchers.push({
+        mm: new Minimatch(expanded, ignoreGlobMatchOptions),
+        dirStyle: isDirStyleGlob(expanded),
+      });
+    }
+  }
+}
+
 function matchesIgnoredGlobsForRelativePath(relativePosixPath: string): boolean {
-  if (ignoredGlobs.length === 0) return false;
+  if (ignoredRelativeGlobMatchers.length === 0) return false;
   if (!relativePosixPath) return false;
 
   const rel = normalizePathForGlob(relativePosixPath).replace(/^\.\//, '');
-  const opts = { dot: true, nocase: process.platform === 'win32' };
 
-  for (const rawPattern of ignoredGlobs) {
-    const pattern = normalizePathForGlob(rawPattern);
-
+  for (const { mm, dirStyle } of ignoredRelativeGlobMatchers) {
     // Direct match against the relative path
-    if (minimatch(rel, pattern, opts)) {
+    if (mm.match(rel)) {
       return true;
     }
 
-    // If this looks like a directory pattern (e.g. "**/.svn"), also match against ancestor directories
-    if (isDirStyleGlob(pattern)) {
+    // If this looks like a directory pattern (e.g. "**/.svn" or "foo/bar"), also match against ancestor directories
+    if (dirStyle) {
       let current = rel;
       while (current.includes('/')) {
         current = current.slice(0, current.lastIndexOf('/'));
-        if (minimatch(current, pattern, opts)) {
+        if (mm.match(current)) {
           return true;
         }
       }
@@ -144,24 +214,28 @@ function isIgnoredPath(absolutePath: string): boolean {
     return true;
   }
 
-  if (ignoredGlobs.length === 0) return false;
+  if (ignoredAbsoluteGlobMatchers.length === 0 && ignoredRelativeGlobMatchers.length === 0) {
+    return false;
+  }
 
-  // Match against absolute and allowed-root-relative paths
   const absolutePosix = normalizePathForGlob(absolutePath);
-  const opts = { dot: true, nocase: process.platform === 'win32' };
 
-  for (const rawPattern of ignoredGlobs) {
-    const pattern = normalizePathForGlob(rawPattern);
-    if (minimatch(absolutePosix, pattern, opts)) {
+  // 1) Absolute glob patterns
+  for (const mm of ignoredAbsoluteGlobMatchers) {
+    if (mm.match(absolutePosix)) {
       return true;
     }
   }
 
-  // Try relative-to-allowed-roots matching (e.g. "**/.svn")
+  if (ignoredRelativeGlobMatchers.length === 0) {
+    return false;
+  }
+
+  // 2) Relative-to-allowed-roots matching
   for (const root of allowedDirectories) {
     if (!isPathWithinAllowedDirectories(absolutePath, [root])) continue;
     const rel = path.relative(root, absolutePath);
-    const relPosix = normalizePathForGlob(rel);
+    const relPosix = normalizePathForGlob(rel).replace(/^\.\//, '');
     if (matchesIgnoredGlobsForRelativePath(relPosix)) {
       return true;
     }

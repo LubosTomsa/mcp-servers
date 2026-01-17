@@ -1,4 +1,4 @@
-Status: NEW
+Status: DONE
 
 # T1: fix the review doc in state/filesystem-review.md
 
@@ -18,10 +18,10 @@ Out of scope:
 
 ## Checklist
 
-- [ ] Remove ":lineNumber" usage from markdown links in ../filesystem-review.md (use plain links or code spans).
-- [ ] Verify referenced files/functions still exist and update references as needed (../../src/filesystem/*).
-- [ ] Add a short "Current status" section clarifying which proposals are already implemented in local head vs origin/main.
-- [ ] Create ../main.md (state index) if absent; link to ../filesystem-review.md and this task set.
+- [x] Remove ":lineNumber" usage from markdown links in ../filesystem-review.md (use plain links or code spans).
+- [x] Verify referenced files/functions still exist and update references as needed (../../src/filesystem/*).
+- [x] Add a short "Current status" section clarifying which proposals are already implemented in local head vs origin/main.
+- [x] Create ../main.md (state index) if absent; link to ../filesystem-review.md and this task set.
 
 ## Notes / decisions
 
@@ -31,3 +31,4 @@ Out of scope:
 ## Action log
 
 - 2026-01-16: Task created.
+- 2026-01-16: Updated state/filesystem-review.md links (no :lineNumber), added "Current status", and created state/main.md index.

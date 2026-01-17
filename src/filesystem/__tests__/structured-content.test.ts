@@ -18,6 +18,7 @@ describe('structuredContent schema compliance', () => {
   let client: Client;
   let transport: StdioClientTransport;
   let testDir: string;
+  let outsideDir: string | undefined;
 
   beforeEach(async () => {
     // Create a temp directory for testing
@@ -48,6 +49,9 @@ describe('structuredContent schema compliance', () => {
   afterEach(async () => {
     await client?.close();
     await fs.rm(testDir, { recursive: true, force: true });
+    if (outsideDir) {
+      await fs.rm(outsideDir, { recursive: true, force: true });
+    }
   });
 
   describe('directory_tree', () => {
@@ -135,6 +139,44 @@ describe('structuredContent schema compliance', () => {
       const structuredContent = result.structuredContent as { content: unknown };
       expect(typeof structuredContent.content).toBe('string');
       expect(Array.isArray(structuredContent.content)).toBe(false);
+    });
+
+    it('should not leak symlink entries that resolve outside allowed roots', async () => {
+      outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), 'mcp-fs-outside-'));
+      const outsideFile = path.join(outsideDir, 'secret.txt');
+      await fs.writeFile(outsideFile, 'secret');
+
+      const linkPath = path.join(testDir, 'outside-link');
+      try {
+        await fs.symlink(outsideFile, linkPath);
+      } catch (error) {
+        // EPERM indicates no symlink permissions (common on Windows without Developer Mode)
+        if ((error as NodeJS.ErrnoException).code === 'EPERM') {
+          return;
+        }
+        throw error;
+      }
+
+      const listResult = await client.callTool({
+        name: 'list_directory',
+        arguments: { path: testDir }
+      });
+      const listText = (listResult.structuredContent as { content: string }).content;
+      expect(listText).not.toContain('outside-link');
+
+      const sizesResult = await client.callTool({
+        name: 'list_directory_with_sizes',
+        arguments: { path: testDir }
+      });
+      const sizesText = (sizesResult.structuredContent as { content: string }).content;
+      expect(sizesText).not.toContain('outside-link');
+
+      const treeResult = await client.callTool({
+        name: 'directory_tree',
+        arguments: { path: testDir }
+      });
+      const treeText = (treeResult.structuredContent as { content: string }).content;
+      expect(treeText).not.toContain('outside-link');
     });
   });
 

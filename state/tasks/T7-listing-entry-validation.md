@@ -1,4 +1,4 @@
-Status: NEW
+Status: DONE
 
 # T7: harden list operations to avoid leaking denied entries
 
@@ -18,10 +18,10 @@ In scope files:
 
 ## Checklist
 
-- [ ] Identify all listing implementations and confirm where filtering is applied.
-- [ ] For each listing tool, validate each entry before returning it to the client.
-- [ ] Add tests that create an in-root symlink pointing outside the root (skip or adapt on Windows if symlink creation is restricted).
-- [ ] Update the review doc to mark this as addressed (T1 follow-up).
+- [x] Identify all listing implementations and confirm where filtering is applied.
+- [x] For each listing tool, validate each entry before returning it to the client.
+- [x] Add tests that create an in-root symlink pointing outside the root (skip or adapt on Windows if symlink creation is restricted).
+- [x] Update the review doc to mark this as addressed (T1 follow-up).
 
 ## Notes / decisions
 
@@ -30,3 +30,4 @@ In scope files:
 ## Action log
 
 - 2026-01-16: Task created.
+- 2026-01-16: Confirmed per-entry validatePath() filtering in list_directory/list_directory_with_sizes/directory_tree and added a symlink leak regression test.

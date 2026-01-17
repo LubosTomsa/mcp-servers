@@ -1,4 +1,4 @@
-Status: NEW
+Status: DONE
 
 # T4: add unit tests for ignore and glob behavior
 
@@ -19,11 +19,11 @@ In scope files:
 
 ## Checklist
 
-- [ ] Add tests for absolute ignore directory blocking validatePath().
-- [ ] Add tests for glob patterns like **/.svn/** blocking nested directories.
-- [ ] Add tests for bare-name patterns like .svn and node_modules blocking nested occurrences (after T2).
-- [ ] Add tests for Windows path normalization edge cases (including parentheses) for ignore detection and matching.
-- [ ] Run filesystem package tests and ensure coverage is not regressing.
+- [x] Add tests for absolute ignore directory blocking validatePath().
+- [x] Add tests for glob patterns like **/.svn/** blocking nested directories.
+- [x] Add tests for bare-name patterns like .svn and node_modules blocking nested occurrences (after T2).
+- [x] Add tests for Windows path normalization edge cases (including parentheses) for ignore detection and matching.
+- [x] Run filesystem package tests and ensure coverage is not regressing.
 
 ## Notes / decisions
 
@@ -32,3 +32,4 @@ In scope files:
 ## Action log
 
 - 2026-01-16: Task created.
+- 2026-01-16: Added ignore behavior unit tests (ignored directories, glob patterns, basename patterns, parentheses) and verified vitest coverage improved.

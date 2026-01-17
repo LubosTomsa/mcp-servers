@@ -10,6 +10,7 @@ import {
   // Security & validation functions
   validatePath,
   setAllowedDirectories,
+  setIgnoreRules,
   // File operations
   getFileStats,
   readFileContent,
@@ -32,12 +33,15 @@ describe('Lib Functions', () => {
     // Set up allowed directories for tests
     const allowedDirs = process.platform === 'win32' ? ['C:\\Users\\test', 'C:\\temp', 'C:\\allowed'] : ['/home/user', '/tmp', '/allowed'];
     setAllowedDirectories(allowedDirs);
+    // Ensure ignore state does not leak between tests
+    setIgnoreRules({ directories: [], globs: [] });
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
     // Clear allowed directories after tests
     setAllowedDirectories([]);
+    setIgnoreRules({ directories: [], globs: [] });
   });
 
   describe('Pure Utility Functions', () => {
@@ -203,6 +207,54 @@ describe('Lib Functions', () => {
         
         await expect(validatePath(newFilePath))
           .rejects.toThrow('Parent directory does not exist');
+      });
+
+      it('rejects paths under ignored directories', async () => {
+        const allowedRoot = allowedDirs[0];
+        const ignoredDir = path.join(allowedRoot, 'ignored');
+        const ignoredPath = path.join(ignoredDir, 'file.txt');
+
+        setIgnoreRules({ directories: [ignoredDir], globs: [] });
+
+        await expect(validatePath(ignoredPath))
+          .rejects.toThrow('Access denied - path is ignored');
+      });
+
+      it('rejects paths matching root-relative ignore globs', async () => {
+        const allowedRoot = allowedDirs[0];
+        const ignoredPath = path.join(allowedRoot, 'sub', '.svn', 'entries');
+
+        setIgnoreRules({ directories: [], globs: ['**/.svn/**'] });
+
+        await expect(validatePath(ignoredPath))
+          .rejects.toThrow('Access denied - path is ignored');
+      });
+
+      it('rejects paths matching bare-name ignore globs (basename semantics)', async () => {
+        const allowedRoot = allowedDirs[0];
+
+        setIgnoreRules({ directories: [], globs: ['.svn', 'node_modules'] });
+
+        const svnPath = path.join(allowedRoot, 'sub', '.svn', 'entries');
+        await expect(validatePath(svnPath))
+          .rejects.toThrow('Access denied - path is ignored');
+
+        const nmPath = path.join(allowedRoot, 'sub', 'node_modules', 'pkg', 'index.js');
+        await expect(validatePath(nmPath))
+          .rejects.toThrow('Access denied - path is ignored');
+
+        const okPath = path.join(allowedRoot, 'sub', 'src', 'index.js');
+        await expect(validatePath(okPath)).resolves.toBe(okPath);
+      });
+
+      it('treats parentheses as literal characters in ignore patterns', async () => {
+        const allowedRoot = allowedDirs[0];
+        const ignoredPath = path.join(allowedRoot, 'Program Files (x86)', 'app.exe');
+
+        setIgnoreRules({ directories: [], globs: ['Program Files (x86)'] });
+
+        await expect(validatePath(ignoredPath))
+          .rejects.toThrow('Access denied - path is ignored');
       });
     });
   });
